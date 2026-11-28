@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Holo Launcher emblem: a crisp 2x2 app grid above a Holo dock strip.
+     Stays inside the 66 dp middle every launcher keeps. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- soft shadows -->
+    <path android:fillColor="#2B000000"
+        android:pathData="M35.5,34.5h15v15h-15z M59.5,34.5h15v15h-15z M35.5,54.5h15v15h-15z M59.5,54.5h15v15h-15z M35.5,74.5h39v4h-39z" />
+    <!-- 2x2 Holo app tiles -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M36,32h13a1.5,1.5 0 0 1 1.5,1.5v13a1.5,1.5 0 0 1 -1.5,1.5h-13a1.5,1.5 0 0 1 -1.5,-1.5v-13a1.5,1.5 0 0 1 1.5,-1.5z" />
+    <path android:fillColor="#D9FFFFFF"
+        android:pathData="M60,32h13a1.5,1.5 0 0 1 1.5,1.5v13a1.5,1.5 0 0 1 -1.5,1.5h-13a1.5,1.5 0 0 1 -1.5,-1.5v-13a1.5,1.5 0 0 1 1.5,-1.5z" />
+    <path android:fillColor="#D9FFFFFF"
+        android:pathData="M36,52h13a1.5,1.5 0 0 1 1.5,1.5v13a1.5,1.5 0 0 1 -1.5,1.5h-13a1.5,1.5 0 0 1 -1.5,-1.5v-13a1.5,1.5 0 0 1 1.5,-1.5z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M60,52h13a1.5,1.5 0 0 1 1.5,1.5v13a1.5,1.5 0 0 1 -1.5,1.5h-13a1.5,1.5 0 0 1 -1.5,-1.5v-13a1.5,1.5 0 0 1 1.5,-1.5z" />
+    <!-- subtle Holo dock bar underneath -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M35.5,73h37a1.5,1.5 0 0 1 1.5,1.5v1a1.5,1.5 0 0 1 -1.5,1.5h-37a1.5,1.5 0 0 1 -1.5,-1.5v-1a1.5,1.5 0 0 1 1.5,-1.5z" />
+</vector>
