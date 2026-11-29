@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use android_activity::AndroidApp;
 use launcher_core::geometry::Insets;
 use launcher_core::scroll::{ListGesture, Scroller};
-use launcher_core::settings::{Accent, Settings};
+use launcher_core::settings::{Accent, RendererBackend, Settings};
 use launcher_draw::batch::Batch;
 use launcher_draw::{Rect, Rgba};
 
@@ -40,6 +40,7 @@ enum RowId {
     Dots,
     Animations,
     Glow,
+    Renderer,
     Internet,
     Updates,
 }
@@ -48,13 +49,13 @@ const SECTIONS: [(&str, &[RowId]); 6] = [
     ("LOOK", &[RowId::Theme, RowId::Accent, RowId::Icons, RowId::Labels]),
     ("HOME SCREEN", &[RowId::Clock, RowId::Music, RowId::AddNew, RowId::Search]),
     ("APPS", &[RowId::Hidden, RowId::Dots]),
-    ("SPEED", &[RowId::Animations, RowId::Glow]),
+    ("SPEED", &[RowId::Animations, RowId::Glow, RowId::Renderer]),
     ("PRIVACY", &[RowId::Internet]),
     ("ABOUT", &[RowId::Updates]),
 ];
 
 /// A row's title, its line underneath, and its tick box (if it has one).
-fn row_text(id: RowId, s: &Settings, access: bool) -> (&'static str, String, Option<bool>) {
+fn row_text(id: RowId, s: &Settings, access: bool, active_backend: RendererBackend) -> (&'static str, String, Option<bool>) {
     const NEEDS_ACCESS: &str = "Needs notification access. Tap to allow.";
     match id {
         RowId::Theme => ("Theme", "Holo (the Android 4 look)".into(), None),
@@ -81,6 +82,15 @@ fn row_text(id: RowId, s: &Settings, access: bool) -> (&'static str, String, Opt
         ),
         RowId::Animations => ("Animations", s.animations.name().into(), None),
         RowId::Glow => ("Scrolling glow", "A glow at the end of a list".into(), Some(s.glow)),
+        RowId::Renderer => (
+            "Graphics engine",
+            if s.renderer == active_backend {
+                format!("Active: {}", active_backend.name())
+            } else {
+                format!("{} (restart launcher to apply)", s.renderer.name())
+            },
+            None,
+        ),
         RowId::Internet => (
             "Internet access",
             "Only when you tap Check for updates, to ask GitHub for a newer version. Nothing else goes online".into(),
@@ -130,7 +140,7 @@ pub struct SettingsScreen {
     picker: bool,
     blocks: Vec<Block>,
     /// Settings and width the blocks were laid out for.
-    laid_out: Option<(Settings, f32, bool, u32)>,
+    laid_out: Option<(Settings, f32, bool, u32, RendererBackend)>,
     screen: (f32, f32),
     insets: Insets,
     density: f32,
@@ -343,6 +353,7 @@ impl SettingsScreen {
                 RowId::Clock => home.toggle_events(app),
                 RowId::Glow => s.glow = !s.glow,
                 RowId::Animations => s.animations = s.animations.next(),
+                RowId::Renderer => s.renderer = s.renderer.next(),
                 RowId::Hidden => {
                     self.page = Page::Hidden;
                     self.scroller.reset();
@@ -377,9 +388,9 @@ impl SettingsScreen {
         lines
     }
 
-    fn lay_out(&mut self, r: &mut Renderer, s: &Settings, access: bool) {
+    fn lay_out(&mut self, r: &mut Renderer, s: &Settings, access: bool, active_backend: RendererBackend) {
         let update_gen = update::generation();
-        if self.laid_out == Some((*s, self.screen.0, access, update_gen)) {
+        if self.laid_out == Some((*s, self.screen.0, access, update_gen, active_backend)) {
             return;
         }
         let d = self.density;
@@ -389,7 +400,7 @@ impl SettingsScreen {
             blocks.push(Block::Section { title, y });
             y += 41.0 * d;
             for &id in rows {
-                let (_, sub, tick) = row_text(id, s, access);
+                let (_, sub, tick) = row_text(id, s, access, active_backend);
                 let max = self.screen.0 - 40.0 * d - if tick.is_some() { 60.0 * d } else { 0.0 };
                 let sub = Self::wrap(r, &sub, 14.0 * d, max);
                 let h = (51.0 + 19.0 * sub.len() as f32).max(72.0) * d;
@@ -398,7 +409,7 @@ impl SettingsScreen {
             }
         }
         self.blocks = blocks;
-        self.laid_out = Some((*s, self.screen.0, access, update_gen));
+        self.laid_out = Some((*s, self.screen.0, access, update_gen, active_backend));
     }
 
     fn content_height(&self, apps: usize) -> f32 {
@@ -432,7 +443,7 @@ impl SettingsScreen {
     /// Draw the main page once into a throwaway batch while idle, so its
     /// letters are ready before it first slides in (12 ms otherwise).
     #[allow(clippy::too_many_arguments)]
-    pub fn warm(&mut self, gl: &glow::Context, r: &mut Renderer, icons: &mut Icons, home: &Home, screen: (i32, i32), insets: Insets, now: Instant) {
+    pub fn warm(&mut self, gl: &crate::gpu::Gpu, r: &mut Renderer, icons: &mut Icons, home: &Home, screen: (i32, i32), insets: Insets, now: Instant) {
         if self.is_open() {
             return;
         }
@@ -444,7 +455,7 @@ impl SettingsScreen {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, gl: &glow::Context, r: &mut Renderer, batch: &mut Batch, icons: &mut Icons, home: &Home, screen: (i32, i32), insets: Insets, now: Instant) -> bool {
+    pub fn draw(&mut self, gl: &crate::gpu::Gpu, r: &mut Renderer, batch: &mut Batch, icons: &mut Icons, home: &Home, screen: (i32, i32), insets: Insets, now: Instant) -> bool {
         let p = self.progress(now);
         if let Some(s) = self.slide
             && now >= s.start + s.dur
@@ -460,7 +471,8 @@ impl SettingsScreen {
         let d = self.density;
         let settings = home.settings();
         let access = home.listener_access();
-        self.lay_out(r, &settings, access);
+        let active_backend = gl.backend();
+        self.lay_out(r, &settings, access, active_backend);
         let apps = home.all_apps();
         let visible = self.list_bottom() - self.list_top();
         self.scroller.set_bounds(self.content_height(apps.len()) - visible);
@@ -491,7 +503,7 @@ impl SettingsScreen {
                             if y > h || y + rh < top {
                                 continue;
                             }
-                            let (title, _, tick) = row_text(*id, &settings, access);
+                            let (title, _, tick) = row_text(*id, &settings, access, active_backend);
                             if self.pressed == Some(Hit::Row(*id)) {
                                 batch.rect(Rect::new(dx, y, w, *rh), accent.with_alpha(0.25), 0.0);
                             }

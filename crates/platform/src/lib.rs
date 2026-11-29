@@ -4,10 +4,12 @@
 
 pub mod fonts;
 pub mod gl_surface;
+pub mod gpu;
 pub mod holo;
 pub mod jni_util;
 pub mod refresh;
 pub mod render;
+pub mod vk_surface;
 pub mod vsync;
 pub mod sys;
 pub mod update;

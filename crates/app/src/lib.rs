@@ -14,7 +14,7 @@ mod settings_pages;
 mod settings_screen;
 mod keyboard;
 // Shared with the gallery; re-exported so `crate::render` and friends still work.
-pub(crate) use holo_platform::{fonts, gl_surface, holo, jni_util, refresh, render, update, vsync};
+pub(crate) use holo_platform::{fonts, gpu, holo, jni_util, refresh, render, update, vsync};
 
 holo_platform::updater_jni!(Java_dev_launcherrs_app_Updater_onUpdate, crate::keyboard::wake);
 mod listener;
@@ -32,7 +32,7 @@ use launcher_core::refresh::{RateVote, RefreshPolicy};
 use launcher_draw::batch::Batch;
 
 use drawer::{Drawer, DrawerAction};
-use gl_surface::GlSurface;
+use gpu::Gpu;
 use home::{Action, Home, Touch, TouchKind};
 use icons::Icons;
 use render::Renderer;
@@ -68,7 +68,7 @@ fn android_main(app: AndroidApp) {
     lookup::start(&app);
 
     let mut sched = FrameScheduler::new();
-    let mut gfx: Option<GlSurface> = None;
+    let mut gfx: Option<Gpu> = None;
     let mut renderer: Option<Renderer> = None;
     let mut batch = Batch::new();
     let store = cache::Store::open(&app);
@@ -112,7 +112,7 @@ fn android_main(app: AndroidApp) {
         if visible {
             timeout = timeout.min(until_next_minute());
         }
-        let has_surface = gfx.as_ref().is_some_and(GlSurface::has_surface);
+        let has_surface = gfx.as_ref().is_some_and(Gpu::has_surface);
         let frame_wake = match &vsync {
             Some(v) if has_surface && sched.should_draw(now) => {
                 v.request();
@@ -134,10 +134,11 @@ fn android_main(app: AndroidApp) {
                         if let Some(window) = app.native_window() {
                             let result = match gfx.as_mut() {
                                 Some(g) => g.resume(&window),
-                                None => GlSurface::new(&window).map(|g| gfx = Some(g)),
+                                None => Gpu::new(&window, home.settings().renderer, render::RendererConfig::LAUNCHER)
+                                    .map(|g| gfx = Some(g)),
                             };
                             if let Err(e) = result {
-                                log::error!("GL setup failed: {e}");
+                                log::error!("GPU setup failed: {e}");
                             }
                             surface_fresh = true;
                             sched.request_redraw();
@@ -186,7 +187,7 @@ fn android_main(app: AndroidApp) {
                             minute = m;
                             home.update_clock(&app);
                         }
-                        if gfx.as_ref().is_some_and(GlSurface::has_surface) {
+                        if gfx.as_ref().is_some_and(Gpu::has_surface) {
                             waiting_since = None;
                             draw_frame(
                                 &app, &mut gfx, &mut renderer, &mut batch, &mut home, &mut icons,
@@ -256,7 +257,7 @@ fn android_main(app: AndroidApp) {
             sched.request_redraw();
         }
         if let (Some(g), Some(r)) = (gfx.as_ref().filter(|g| g.has_surface()), renderer.as_mut())
-            && icons.drain_ready(g.gl(), r)
+            && icons.drain_ready(g, r)
         {
             sched.request_redraw();
         }
@@ -304,10 +305,16 @@ fn android_main(app: AndroidApp) {
                 if let Some(r) = renderer.as_mut() {
                     r.trim_glyphs();
                 }
+                if let Some(g) = gfx.as_ref() {
+                    g.trim_staging();
+                }
                 purge_freed_memory();
             } else if level >= 20 && !visible {
                 if let Some(r) = renderer.as_mut() {
                     icons.trim_uploaded(r);
+                }
+                if let Some(g) = gfx.as_ref() {
+                    g.trim_staging();
                 }
                 purge_freed_memory();
             }
@@ -353,7 +360,7 @@ fn android_main(app: AndroidApp) {
 
         // Slow work goes after a frame is on screen, never before (including
         // while resuming from another app before InitWindow/RedrawNeeded draw).
-        let frame_shown = !first_frame && !surface_fresh && gfx.as_ref().is_some_and(GlSurface::has_surface);
+        let frame_shown = !first_frame && !surface_fresh && gfx.as_ref().is_some_and(Gpu::has_surface);
         if frame_shown {
             // Loading ahead, only while nothing moves and the launcher is in front.
             background = false;
@@ -367,7 +374,7 @@ fn android_main(app: AndroidApp) {
                     let screen = g.size();
                     let ins = insets(&app, screen, &mut last_insets);
                     let budget = r.set_glyph_budget(Duration::MAX);
-                    settings.warm(g.gl(), r, &mut icons, &home, screen, ins, now);
+                    settings.warm(g, r, &mut icons, &home, screen, ins, now);
                     r.set_glyph_budget(budget);
                     log::info!("fonts and settings text ready in {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
                 }
@@ -378,10 +385,11 @@ fn android_main(app: AndroidApp) {
                     && let (Some(g), Some(r)) = (gfx.as_ref().filter(|g| g.has_surface()), renderer.as_mut())
                 {
                     let keys = home.apps().0.iter().map(|a| &a.key);
-                    let more = icons.preload(g.gl(), r, keys, Duration::from_millis(4));
-                    icons::Icons::settle(g.gl());
-                    // Done filling: hand back the memory the unpacking used.
+                    let more = icons.preload(g, r, keys, Duration::from_millis(4));
+                    r.settle_uploads(g);
+                    // Done filling: hand back temporary unpacking & GPU staging memory.
                     if preloading && !more {
+                        g.trim_staging();
                         purge_freed_memory();
                     }
                     preloading = more;
@@ -462,7 +470,7 @@ fn handle_home_intent(
 #[allow(clippy::too_many_arguments)]
 fn draw_frame(
     app: &AndroidApp,
-    gfx: &mut Option<GlSurface>,
+    gfx: &mut Option<Gpu>,
     renderer: &mut Option<Renderer>,
     batch: &mut Batch,
     home: &mut Home,
@@ -488,7 +496,7 @@ fn draw_frame(
     if let (Some(g), Some(w)) = (gfx.as_mut(), app.native_window()) {
         if g.outgrown(&w) {
             if let Err(e) = g.resume(&w) {
-                log::error!("GL surface rebuild failed: {e}");
+                log::error!("GPU surface rebuild failed: {e}");
             }
             *surface_fresh = true;
             frame_rate.apply(&w, vote);
@@ -496,12 +504,12 @@ fn draw_frame(
     }
     if let Some(g) = gfx.as_ref().filter(|g| g.has_surface()) {
         let r = renderer.get_or_insert_with(|| {
-            let mut r = Renderer::new(g.gl(), render::RendererConfig::LAUNCHER);
+            let mut r = Renderer::new(g, render::RendererConfig::LAUNCHER);
             r.set_glyph_budget(Duration::from_nanos(frame_rate.period_ns() as u64 / 5));
             r
         });
-        r.reserve_icons(g.gl(), home.apps().0.len() + 12, icons.size());
-        icons.drain_ready(g.gl(), r);
+        r.reserve_icons(g, home.apps().0.len() + 12, icons.size());
+        icons.drain_ready(g, r);
         // On a brand-new or resumed surface, render every visible glyph and
         // cached icon in one go so Frame 0 never pops in text or grey boxes.
         let complete = *first_frame || *surface_fresh;
@@ -516,12 +524,12 @@ fn draw_frame(
         icons.begin_frame(r);
         let mut moving = false;
         if !drawer.covers_home(now) && !settings.covers_home(now) {
-            moving |= home.draw(g.gl(), r, batch, icons, screen, ins, now);
+            moving |= home.draw(g, r, batch, icons, screen, ins, now);
         }
-        moving |= drawer.draw(g.gl(), r, batch, icons, home.apps(), home.dots(), screen, ins, now);
-        moving |= settings.draw(g.gl(), r, batch, icons, home, screen, ins, now);
+        moving |= drawer.draw(g, r, batch, icons, home.apps(), home.dots(), screen, ins, now);
+        moving |= settings.draw(g, r, batch, icons, home, screen, ins, now);
         let built = t0.elapsed();
-        r.draw(g.gl(), batch, screen);
+        r.draw(g, batch, screen);
         let submitted = t0.elapsed();
 
         if let Some(b) = saved_glyph_budget {

@@ -82,6 +82,35 @@ impl Speed {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RendererBackend {
+    GlEs,
+    Vulkan,
+}
+
+impl RendererBackend {
+    pub fn name(self) -> &'static str {
+        match self {
+            RendererBackend::GlEs => "OpenGL ES 3.0",
+            RendererBackend::Vulkan => "Vulkan (experimental)",
+        }
+    }
+
+    pub fn next(self) -> RendererBackend {
+        match self {
+            RendererBackend::GlEs => RendererBackend::Vulkan,
+            RendererBackend::Vulkan => RendererBackend::GlEs,
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            RendererBackend::GlEs => "gles",
+            RendererBackend::Vulkan => "vulkan",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     pub accent: Accent,
@@ -97,11 +126,23 @@ pub struct Settings {
     pub events: bool,
     /// Music controls under the date while something plays.
     pub music: bool,
+    /// Graphics backend (takes effect on launcher restart).
+    pub renderer: RendererBackend,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { accent: Accent::Blue, labels: true, add_new_apps: false, dots: true, animations: Speed::Quick, glow: true, events: false, music: true }
+        Settings {
+            accent: Accent::Blue,
+            labels: true,
+            add_new_apps: false,
+            dots: true,
+            animations: Speed::Quick,
+            glow: true,
+            events: false,
+            music: true,
+            renderer: RendererBackend::GlEs,
+        }
     }
 }
 
@@ -120,7 +161,7 @@ fn parse_on_off(v: &str) -> Option<bool> {
 impl Settings {
     pub fn to_text(&self) -> String {
         format!(
-            "set accent {}\nset labels {}\nset add_new_apps {}\nset dots {}\nset animations {}\nset glow {}\nset events {}\nset music {}\n",
+            "set accent {}\nset labels {}\nset add_new_apps {}\nset dots {}\nset animations {}\nset glow {}\nset events {}\nset music {}\nset renderer {}\n",
             self.accent.word(),
             on_off(self.labels),
             on_off(self.add_new_apps),
@@ -129,6 +170,7 @@ impl Settings {
             on_off(self.glow),
             on_off(self.events),
             on_off(self.music),
+            self.renderer.word(),
         )
     }
 
@@ -148,6 +190,11 @@ impl Settings {
                 "animations" => {
                     if let Some(sp) = [Speed::Quick, Speed::Smooth, Speed::Off].into_iter().find(|sp| sp.word() == value) {
                         out.animations = sp;
+                    }
+                }
+                "renderer" => {
+                    if let Some(r) = [RendererBackend::GlEs, RendererBackend::Vulkan].into_iter().find(|r| r.word() == value) {
+                        out.renderer = r;
                     }
                 }
                 "labels" => out.labels = parse_on_off(value).unwrap_or(out.labels),
@@ -183,7 +230,17 @@ mod tests {
 
     #[test]
     fn round_trip_every_field() {
-        let s = Settings { accent: Accent::Orange, labels: false, add_new_apps: true, dots: false, animations: Speed::Off, glow: false, events: true, music: false };
+        let s = Settings {
+            accent: Accent::Orange,
+            labels: false,
+            add_new_apps: true,
+            dots: false,
+            animations: Speed::Off,
+            glow: false,
+            events: true,
+            music: false,
+            renderer: RendererBackend::Vulkan,
+        };
         let text = format!("v1\ngrid 4 4\n{}slot 0 0 0 a/A\n", s.to_text());
         assert_eq!(Settings::from_text(&text), s);
     }
