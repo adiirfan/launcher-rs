@@ -19,12 +19,16 @@ pub enum Gpu {
 }
 
 impl Gpu {
+    pub fn effective_backend(requested: RendererBackend) -> RendererBackend {
+        match sys::property(c"debug.launcherrs.gpu").as_deref() {
+            Some("vulkan") => RendererBackend::Vulkan,
+            Some("gles") | Some("gl") | Some("opengl") => RendererBackend::GlEs,
+            _ => requested,
+        }
+    }
+
     pub fn new(window: &NativeWindow, requested: RendererBackend, cfg: RendererConfig) -> Result<Gpu, String> {
-        let want_vulkan = match sys::property(c"debug.launcherrs.gpu").as_deref() {
-            Some("vulkan") => true,
-            Some("gles") | Some("gl") | Some("opengl") => false,
-            _ => requested == RendererBackend::Vulkan,
-        };
+        let want_vulkan = Self::effective_backend(requested) == RendererBackend::Vulkan;
         if want_vulkan {
             let images = sys::property(c"debug.launcherrs.vkimages")
                 .and_then(|s| s.parse::<u32>().ok())

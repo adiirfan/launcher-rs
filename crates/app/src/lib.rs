@@ -70,6 +70,7 @@ fn android_main(app: AndroidApp) {
     let mut sched = FrameScheduler::new();
     let mut gfx: Option<Gpu> = None;
     let mut renderer: Option<Renderer> = None;
+    let mut applied_backend: Option<launcher_core::settings::RendererBackend> = None;
     let mut batch = Batch::new();
     let store = cache::Store::open(&app);
     let mut home = Home::load(&app, store.clone());
@@ -132,10 +133,13 @@ fn android_main(app: AndroidApp) {
                 match main {
                     MainEvent::InitWindow { .. } => {
                         if let Some(window) = app.native_window() {
+                            let desired = Gpu::effective_backend(home.settings().renderer);
                             let result = match gfx.as_mut() {
                                 Some(g) => g.resume(&window),
-                                None => Gpu::new(&window, home.settings().renderer, render::RendererConfig::LAUNCHER)
-                                    .map(|g| gfx = Some(g)),
+                                None => Gpu::new(&window, desired, render::RendererConfig::LAUNCHER).map(|g| {
+                                    applied_backend = Some(desired);
+                                    gfx = Some(g);
+                                }),
                             };
                             if let Err(e) = result {
                                 log::error!("GPU setup failed: {e}");
@@ -229,6 +233,32 @@ fn android_main(app: AndroidApp) {
             }
             let action = home.touch(t);
             home_action(&app, &mut drawer, &mut settings, speed, action, now);
+        }
+        // Live in-place GPU backend switch when toggled in Home Settings (no restart needed).
+        let desired_backend = Gpu::effective_backend(home.settings().renderer);
+        if applied_backend.is_some_and(|prev| prev != desired_backend)
+            && gfx.as_ref().is_some_and(Gpu::has_surface)
+            && let Some(window) = app.native_window()
+        {
+            log::info!("live-switching graphics backend -> {}", desired_backend.name());
+            applied_backend = Some(desired_backend);
+            // Tear down old renderer + surface completely so the old NATIVE_WINDOW_API
+            // producer disconnects cleanly before the new backend attaches.
+            renderer = None;
+            gfx = None;
+            match Gpu::new(&window, desired_backend, render::RendererConfig::LAUNCHER) {
+                Ok(g) => {
+                    gfx = Some(g);
+                    surface_fresh = true;
+                    warmed = false;
+                    preloading = true;
+                    frame_rate.apply(&window, vote);
+                    sched.request_redraw();
+                }
+                Err(e) => {
+                    log::error!("live GPU switch failed: {e}");
+                }
+            }
         }
         if let Some((key, icon, at)) = drawer.tick(now, home.apps().0) {
             // The list steps aside at once; the same finger carries the app on Home.

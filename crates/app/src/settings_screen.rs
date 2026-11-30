@@ -85,9 +85,9 @@ fn row_text(id: RowId, s: &Settings, access: bool, active_backend: RendererBacke
         RowId::Renderer => (
             "Graphics engine",
             if s.renderer == active_backend {
-                format!("Active: {}", active_backend.name())
+                active_backend.name().into()
             } else {
-                format!("{} (restart launcher to apply)", s.renderer.name())
+                format!("{} (fell back to {})", s.renderer.name(), active_backend.name())
             },
             None,
         ),
